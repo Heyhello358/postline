@@ -92,7 +92,29 @@ export default function Home() {
     e.preventDefault();
     await run(async()=>{await api("aliases",{method:"POST",body:JSON.stringify({localPart:aliasLocal,domainId:aliasDomain,targets:aliasTargets.split(",").map(x=>x.trim()).filter(Boolean)})});setAliasLocal("");setAliasTargets("");await loadData();setNotice("Alias created.");});
   }
-  function generateTeamPassword() {\n    const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";\n    const bytes=crypto.getRandomValues(new Uint8Array(24));\n    setTeamPassword(Array.from(bytes,b=>alphabet[b%alphabet.length]).join(""));\n    setIssuedPassword("");\n  }\n  async function addTeamMember(e:React.FormEvent) {\n    e.preventDefault();\n    await run(async()=>{\n      const r=await api("team",{method:"POST",body:JSON.stringify({email:teamEmail,name:teamName,role:teamRole,password:teamPassword})});\n      setIssuedPassword(r.temporaryPassword);setTeamEmail("");setTeamName("");setTeamPassword("");await loadData();setNotice("Team member created. Copy their temporary password and share it with them securely.");\n    });\n  }\n  async function removeTeamMember(id:string) {\n    if(!confirm("Remove this member from the workspace?")) return;\n    await run(async()=>{await api("team/"+id,{method:"DELETE"});await loadData();});\n  }\n  async function removeAlias(id:string) {
+  function generateTeamPassword() {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    setTeamPassword(Array.from(bytes, b => alphabet[b % alphabet.length]).join(""));
+    setIssuedPassword("");
+  }
+  async function addTeamMember(e: React.FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      const r = await api("team", { method: "POST", body: JSON.stringify({ email: teamEmail, name: teamName, role: teamRole, password: teamPassword }) });
+      setIssuedPassword(r.temporaryPassword);
+      setTeamEmail("");
+      setTeamName("");
+      setTeamPassword("");
+      await loadData();
+      setNotice("Team member created. Copy their temporary password and share it with them securely.");
+    });
+  }
+  async function removeTeamMember(id: string) {
+    if (!confirm("Remove this member from the workspace?")) return;
+    await run(async () => { await api("team/" + id, { method: "DELETE" }); await loadData(); });
+  }
+  async function removeAlias(id:string) {
     await run(async()=>{await api("aliases/"+id,{method:"DELETE"});await loadData();});
   }
   async function copy(value:string,key:string) {
