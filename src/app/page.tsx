@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 
 type User = { id:string; email:string; name:string|null; role:string };
-type Domain = { id:string; name:string; status:string; verification_token:string; dns:{type:string;name:string;value:string} };
+type Domain = { id:string; name:string; status:string; verification_token:string; created_at:string; dns:{type:string;name:string;value:string} };
 type Mailbox = { id:string; local_part:string; display_name:string|null; status:string; quota_bytes:number; domain:string };
 type Alias = { id:string; local_part:string; targets:string[]; enabled:number; domain:string };
 type TeamMember = { membership_id:string; id:string; email:string; name:string|null; role:string };
