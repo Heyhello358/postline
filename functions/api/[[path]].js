@@ -73,11 +73,11 @@ export async function onRequest({ request, env }) {
     const data=await body(request), email=String(data.email||"").trim().toLowerCase(), password=String(data.password||"");
     const user=await env.DB.prepare("SELECT id,email,name,password_hash FROM users WHERE email=?").bind(email).first();
     if (!user || !(await passwordVerify(password,user.password_hash))) return json({error:"Email or password is incorrect."},401);
-    const membership=await env.DB.prepare("SELECT organization_id,role FROM memberships WHERE user_id=? ORDER BY created_at LIMIT 1").bind(user.id).first();
+    const membership=await env.DB.prepare("SELECT organization_id,role FROM memberships WHERE user_id=? LIMIT 1").bind(user.id).first();
     if (!membership) return json({error:"This account has no workspace."},403);
     const sid=uid();
     await env.DB.prepare("INSERT INTO sessions (id,user_id,expires_at) VALUES (?,?,?)").bind(sid,user.id,Math.floor(Date.now()/1000)+2592000).run();
-    return json({user:{id:user.id,email:user.email,name:user.name,role:membership.role}},{status:200,headers:{"set-cookie":sessionCookie(sid,2592000)}});
+    return json({user:{id:user.id,email:user.email,name:user.name,role:membership.role}},200,{"set-cookie":sessionCookie(sid,2592000)});
   }
 
   if (parts[0] === "auth" && parts[1] === "logout" && method === "POST") {
