@@ -96,6 +96,44 @@ export async function onRequest({ request, env }) {
   if (!user) return json({error:"Sign in to continue."},401);
   const orgId=user.organization_id;
 
+
+  if (parts[0] === "team" && method === "GET") {
+    if (!["OWNER","ADMIN"].includes(user.role)) return json({error:"Only workspace owners and admins can manage the team."},403);
+    const {results}=await env.DB.prepare("SELECT u.id,u.email,u.name,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END,u.email").bind(orgId).all();
+    return json({members:results});
+  }
+  if (parts[0] === "team" && method === "POST") {
+    if (!["OWNER","ADMIN"].includes(user.role)) return json({error:"Only workspace owners and admins can add team members."},403);
+    const data=await body(request);
+    const email=String(data.email||"").trim().toLowerCase();
+    const name=String(data.name||"").trim().slice(0,80);
+    const role=String(data.role||"MEMBER").toUpperCase();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length>254) return json({error:"Enter a valid email address."},400);
+    if (!["ADMIN","MEMBER"].includes(role)) return json({error:"Choose ADMIN or MEMBER."},400);
+    if (role==="ADMIN" && user.role!=="OWNER") return json({error:"Only the workspace owner can add admins."},403);
+    const existing=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
+    if (existing) return json({error:"That email already has a Postline account. Team invitations for existing accounts are not supported yet."},409);
+    const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";
+    const random=crypto.getRandomValues(new Uint8Array(24));
+    const password=Array.from(random,b=>alphabet[b%alphabet.length]).join("");
+    const userId=uid();
+    const hash=await passwordHash(password);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO users (id,email,name,password_hash) VALUES (?,?,?,?)").bind(userId,email,name||null,hash),
+      env.DB.prepare("INSERT INTO memberships (id,user_id,organization_id,role) VALUES (?,?,?,?)").bind(uid(),userId,orgId,role)
+    ]);
+    return json({member:{id:userId,email,name,role},temporaryPassword:password},201);
+  }
+  if (parts[0] === "team" && parts[1] && method === "DELETE") {
+    if (!["OWNER","ADMIN"].includes(user.role)) return json({error:"Only workspace owners and admins can remove team members."},403);
+    const target=await env.DB.prepare("SELECT user_id,role FROM memberships WHERE id=? AND organization_id=?").bind(parts[1],orgId).first();
+    if (!target) return json({error:"Team member not found."},404);
+    if (target.user_id===user.id || target.role==="OWNER") return json({error:"You cannot remove yourself or the workspace owner."},400);
+    if (user.role==="ADMIN" && target.role==="ADMIN") return json({error:"Admins cannot remove other admins."},403);
+    await env.DB.prepare("DELETE FROM memberships WHERE id=? AND organization_id=?").bind(parts[1],orgId).run();
+    return json({ok:true});
+  }
+
   if (parts[0] === "domains" && method === "GET") {
     const {results}=await env.DB.prepare("SELECT id,name,status,verification_token,created_at FROM domains WHERE organization_id=? ORDER BY created_at DESC").bind(orgId).all();
     return json({domains:results.map(d=>({...d,dns:{type:"TXT",name:"_postline-verification."+d.name,value:d.verification_token}}))});
