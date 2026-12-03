@@ -91,3 +91,6 @@ input:focus,select:focus{border-color:#a7f36b;box-shadow:0 0 0 3px #a7f36b18}
 .spin{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:580px){.inline-form{align-items:stretch;flex-direction:column}.inline-form select{max-width:none}.footer-line{font-size:8px}.auth-card{padding:23px}}
+
+.member-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.member-actions .danger-btn{white-space:nowrap}
