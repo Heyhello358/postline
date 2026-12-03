@@ -98,7 +98,7 @@ export async function onRequest({ request, env }) {
 
 
   if (parts[0] === "team" && method === "GET") {
-    const {results}=await env.DB.prepare("SELECT u.id,u.email,u.name,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END,u.email").bind(orgId).all();
+    const {results}=await env.DB.prepare("SELECT m.id AS membership_id,u.id,u.email,u.name,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=? ORDER BY CASE m.role WHEN 'OWNER' THEN 0 WHEN 'ADMIN' THEN 1 ELSE 2 END,u.email").bind(orgId).all();
     return json({members:results});
   }
   if (parts[0] === "team" && method === "POST") {
