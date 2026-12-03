@@ -1,0 +1,154 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum MailboxStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum MessageFolder {
+  INBOX
+  SENT
+  DRAFTS
+  ARCHIVE
+  TRASH
+  SPAM
+}
+
+enum DomainStatus {
+  PENDING
+  VERIFIED
+  SUSPENDED
+}
+
+model User {
+  id           String           @id @default(cuid())
+  email        String           @unique
+  name         String?
+  passwordHash String
+  memberships  OrganizationMember[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+}
+
+model Organization {
+  id        String               @id @default(cuid())
+  name      String
+  members   OrganizationMember[]
+  domains   Domain[]
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+}
+
+model OrganizationMember {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           MemberRole   @default(MEMBER)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+}
+
+model Domain {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String       @unique
+  status         DomainStatus @default(PENDING)
+  verificationToken String    @unique @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailboxes      Mailbox[]
+  aliases        Alias[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId])
+}
+
+model Mailbox {
+  id        String        @id @default(cuid())
+  domainId  String
+  localPart String
+  displayName String?
+  passwordHash String
+  quotaBytes BigInt       @default(5368709120)
+  status    MailboxStatus @default(ACTIVE)
+  domain    Domain        @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  messages  Message[]
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@unique([domainId, localPart])
+  @@index([domainId, status])
+}
+
+model Alias {
+  id        String   @id @default(cuid())
+  domainId  String
+  localPart String
+  targets   String[]
+  enabled   Boolean  @default(true)
+  domain    Domain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([domainId, localPart])
+}
+
+model Message {
+  id          String        @id @default(cuid())
+  mailboxId   String
+  folder      MessageFolder @default(INBOX)
+  messageId   String?
+  fromAddress String
+  toAddresses String[]
+  ccAddresses String[]
+  subject     String
+  textBody    String?
+  htmlBody    String?
+  receivedAt  DateTime      @default(now())
+  readAt      DateTime?
+  mailbox     Mailbox       @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  attachments Attachment[]
+
+  @@index([mailboxId, folder, receivedAt])
+  @@index([messageId])
+}
+
+model Attachment {
+  id          String   @id @default(cuid())
+  messageId   String
+  filename    String
+  contentType String
+  sizeBytes   BigInt
+  objectKey   String   @unique
+  message     Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+}
+
+model AuditEvent {
+  id             String   @id @default(cuid())
+  organizationId String
+  actorUserId    String?
+  action         String
+  targetType     String
+  targetId       String?
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+}
