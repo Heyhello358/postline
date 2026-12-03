@@ -38,7 +38,7 @@ function cleanDomain(value) {
   if (domain.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) return null;
   return domain;
 }
-export async function onRequest({ request, env }) {
+async function handleRequest({ request, env }) {
   if (!env.DB) return json({ error:"Database binding DB is missing." }, 503);
   const url = new URL(request.url);
   const parts = url.pathname.replace(/^\/api\/?/,"").split("/").filter(Boolean);
@@ -199,4 +199,15 @@ export async function onRequest({ request, env }) {
     return result.meta.changes ? json({ok:true}) : json({error:"Alias not found."},404);
   }
   return json({error:"Not found."},404);
+}
+
+
+export async function onRequest(context) {
+  try {
+    return await handleRequest(context);
+  } catch (error) {
+    console.error("Postline API failure:", error);
+    const detail = error instanceof Error ? error.message : "Unknown runtime error";
+    return json({ error: "Postline API failed", detail }, 500);
+  }
 }
