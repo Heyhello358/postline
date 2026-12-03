@@ -108,7 +108,7 @@ async function handleRequest({ request, env }) {
     const name=String(data.name||"").trim().slice(0,80);
     const role=String(data.role||"MEMBER").toUpperCase();
     const password=String(data.password||"");
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length>254) return json({error:"Enter a valid email address."},400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254) return json({error:"Enter a valid email address."},400);
     if (!["ADMIN","MEMBER"].includes(role)) return json({error:"Choose ADMIN or MEMBER."},400);
     if (password.length<12 || password.length>128) return json({error:"Generated password must be 12–128 characters."},400);
     if (role==="ADMIN" && user.role!=="OWNER") return json({error:"Only the workspace owner can add admins."},403);
