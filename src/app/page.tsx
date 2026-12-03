@@ -16,8 +16,10 @@ type Section = "Overview" | "Mailboxes" | "Aliases & forwarding" | "Domains" | "
 
 async function api(path:string, options:RequestInit={}) {
   const response = await fetch("/api/"+path, { ...options, headers:{"content-type":"application/json",...(options.headers||{})}, credentials:"same-origin" });
-  const data = await response.json().catch(()=>({error:"Unexpected server response."}));
-  if (!response.ok) throw new Error(data.error || "Request failed.");
+  const raw = await response.text();
+  let data:any;
+  try { data = JSON.parse(raw); } catch { data = { error: "Unexpected server response.", detail: raw.slice(0,300) }; }
+  if (!response.ok) throw new Error([data.error || "Request failed.", data.detail].filter(Boolean).join(": "));
   return data;
 }
 
