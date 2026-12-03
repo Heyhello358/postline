@@ -1,113 +1,166 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Inbox, Send, FileText, Archive, Trash2, ShieldAlert, Globe2, Users,
-  Settings, LifeBuoy, Plus, Search, Bell, ChevronDown, Mail, ArrowUpRight,
-  CheckCircle2, Clock3, Activity, SlidersHorizontal
+  Activity, Inbox, Send, Globe2, Users, ShieldAlert, Settings, Plus,
+  Bell, ChevronDown, Mail, Copy, Check, Trash2, RefreshCw, LogOut, Lock,
+  ArrowUpRight, LoaderCircle
 } from "lucide-react";
 
+type User = { id:string; email:string; name:string|null; role:string };
+type Domain = { id:string; name:string; status:string; verification_token:string; dns:{type:string;name:string;value:string} };
+type Mailbox = { id:string; local_part:string; display_name:string|null; status:string; quota_bytes:number; domain:string };
+type Alias = { id:string; local_part:string; targets:string[]; enabled:number; domain:string };
 type Section = "Overview" | "Mailboxes" | "Aliases & forwarding" | "Domains" | "Team" | "Security" | "Settings";
-const navItems = [
-  { label: "Overview", icon: Activity },
-  { label: "Mailboxes", icon: Inbox },
-  { label: "Aliases & forwarding", icon: Send },
-  { label: "Domains", icon: Globe2 },
-  { label: "Team", icon: Users },
-  { label: "Security", icon: ShieldAlert },
-  { label: "Settings", icon: Settings },
-] as const;
+
+async function api(path:string, options:RequestInit={}) {
+  const response = await fetch("/api/"+path, { ...options, headers:{"content-type":"application/json",...(options.headers||{})}, credentials:"same-origin" });
+  const data = await response.json().catch(()=>({error:"Unexpected server response."}));
+  if (!response.ok) throw new Error(data.error || "Request failed.");
+  return data;
+}
 
 export default function Home() {
-  const [section, setSection] = useState<Section>("Overview");
-  const [notice, setNotice] = useState("");
-  const title = section === "Overview" ? "Your email workspace" : section;
-  const descriptions: Record<Section, string> = {
-    "Overview": "A clear view of your domains, mailboxes and service health.",
-    "Mailboxes": "Create and manage the inboxes hosted on your domains.",
-    "Aliases & forwarding": "Route extra addresses to the right inboxes.",
-    "Domains": "Verify ownership and configure mail DNS records.",
-    "Team": "Control who can manage this organisation.",
-    "Security": "Review account protection and mail policies.",
-    "Settings": "Manage organisation preferences and defaults."
-  };
+  const [user,setUser] = useState<User|null>(null);
+  const [checking,setChecking] = useState(true);
+  const [mode,setMode] = useState<"login"|"register">("register");
+  const [auth,setAuth] = useState({name:"",email:"",password:""});
+  const [section,setSection] = useState<Section>("Overview");
+  const [domains,setDomains] = useState<Domain[]>([]);
+  const [mailboxes,setMailboxes] = useState<Mailbox[]>([]);
+  const [aliases,setAliases] = useState<Alias[]>([]);
+  const [domainName,setDomainName] = useState("");
+  const [mailLocal,setMailLocal] = useState("");
+  const [mailDomain,setMailDomain] = useState("");
+  const [aliasLocal,setAliasLocal] = useState("");
+  const [aliasDomain,setAliasDomain] = useState("");
+  const [aliasTargets,setAliasTargets] = useState("");
+  const [temporaryPassword,setTemporaryPassword] = useState("");
+  const [notice,setNotice] = useState("");
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [copied,setCopied] = useState("");
 
-  function action(label: string) {
-    setNotice(label + " is part of the next implementation milestone. No changes have been made yet.");
+  async function loadData() {
+    const [d,m,a] = await Promise.all([api("domains"),api("mailboxes"),api("aliases")]);
+    setDomains(d.domains||[]); setMailboxes(m.mailboxes||[]); setAliases(a.aliases||[]);
+    if (!mailDomain && d.domains?.length) setMailDomain(d.domains[0].id);
+    if (!aliasDomain && d.domains?.length) setAliasDomain(d.domains[0].id);
+  }
+  useEffect(() => {
+    api("me").then(async r => { setUser(r.user); if(r.user) await loadData(); }).catch(e=>setError(e.message)).finally(()=>setChecking(false));
+  }, []);
+
+  async function run(action:()=>Promise<void>) {
+    setBusy(true); setError(""); setNotice("");
+    try { await action(); } catch(e) { setError(e instanceof Error?e.message:"Something went wrong."); }
+    finally { setBusy(false); }
+  }
+  async function authenticate(e:React.FormEvent) {
+    e.preventDefault();
+    await run(async()=>{
+      const data=await api("auth/"+mode,{method:"POST",body:JSON.stringify(auth)});
+      setUser(data.user); await loadData(); setNotice(mode==="register"?"Your Postline workspace is ready.":"Signed in successfully.");
+    });
+  }
+  async function logout() {
+    await run(async()=>{await api("auth/logout",{method:"POST"});setUser(null);setDomains([]);setMailboxes([]);setAliases([]);});
+  }
+  async function addDomain(e:React.FormEvent) {
+    e.preventDefault();
+    await run(async()=>{const r=await api("domains",{method:"POST",body:JSON.stringify({domain:domainName})});setDomainName("");await loadData();setNotice("Domain added. Add the TXT record shown below, then verify it.");});
+  }
+  async function verifyDomain(id:string) {
+    await run(async()=>{const r=await api("domains/"+id+"/verify",{method:"POST"});await loadData();setNotice(r.verified?"Domain verified.":"TXT record not detected yet.");if(r.error)setError(r.error);});
+  }
+  async function removeDomain(id:string) {
+    if(!confirm("Delete this domain and all its mailboxes and aliases?")) return;
+    await run(async()=>{await api("domains/"+id,{method:"DELETE"});await loadData();});
+  }
+  async function addMailbox(e:React.FormEvent) {
+    e.preventDefault();
+    await run(async()=>{const r=await api("mailboxes",{method:"POST",body:JSON.stringify({localPart:mailLocal,domainId:mailDomain})});setTemporaryPassword(r.temporaryPassword);setMailLocal("");await loadData();setNotice("Mailbox created. Save its temporary password now.");});
+  }
+  async function addAlias(e:React.FormEvent) {
+    e.preventDefault();
+    await run(async()=>{await api("aliases",{method:"POST",body:JSON.stringify({localPart:aliasLocal,domainId:aliasDomain,targets:aliasTargets.split(",").map(x=>x.trim()).filter(Boolean)})});setAliasLocal("");setAliasTargets("");await loadData();setNotice("Alias created.");});
+  }
+  async function removeAlias(id:string) {
+    await run(async()=>{await api("aliases/"+id,{method:"DELETE"});await loadData();});
+  }
+  async function copy(value:string,key:string) {
+    await navigator.clipboard.writeText(value);setCopied(key);setTimeout(()=>setCopied(""));
   }
 
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand"><div className="brand-mark">p.</div><span className="brand-name">postline</span></div>
-        <div className="workspace-label">Workspace</div>
-        <nav className="nav">
-          {navItems.map(({label, icon: Icon}) => (
-            <button key={label} className={section === label ? "active" : ""} onClick={() => {setSection(label);setNotice("");}}>
-              <Icon size={16}/><span className="nav-label">{label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="profile"><div className="avatar">B</div><div className="profile-copy">Baltmaizes<small>Workspace owner</small></div></div>
-        </div>
-      </aside>
+  if(checking) return <div className="auth-screen"><div className="auth-card">Loading Postline…</div></div>;
+  if(!user) return <div className="auth-screen"><form className="auth-card" onSubmit={authenticate}>
+    <div className="brand auth-brand"><div className="brand-mark">p.</div><span className="brand-name">postline</span></div>
+    <div className="eyebrow">PRIVATE EMAIL INFRASTRUCTURE</div><h1>{mode==="register"?"Create your workspace":"Welcome back"}</h1>
+    <p className="subtitle">{mode==="register"?"Set up your Postline control panel.":"Sign in to manage your email domains."}</p>
+    {mode==="register"&&<label>Your name<input value={auth.name} onChange={e=>setAuth({...auth,name:e.target.value})} placeholder="Name" autoComplete="name"/></label>}
+    <label>Email address<input type="email" required value={auth.email} onChange={e=>setAuth({...auth,email:e.target.value})} placeholder="you@example.com" autoComplete="email"/></label>
+    <label>Password<input type="password" required minLength={12} value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})} placeholder="At least 12 characters" autoComplete={mode==="register"?"new-password":"current-password"}/></label>
+    {error&&<div className="error">{error}</div>}
+    <button className="primary full" disabled={busy}>{busy?<LoaderCircle size={15} className="spin"/>:mode==="register"?"Create account":"Sign in"}</button>
+    <div className="auth-switch">{mode==="register"?"Already have an account?":"New to Postline?"} <button type="button" onClick={()=>{setMode(mode==="register"?"login":"register");setError("");}}>{mode==="register"?"Sign in":"Create account"}</button></div>
+    <div className="auth-foot"><Lock size={12}/> Passwords are securely hashed. Sessions use secure, HTTP-only cookies.</div>
+  </form></div>;
 
-      <main className="main">
-        <header className="topbar">
-          <div className="breadcrumb">Workspace <span style={{color:"#4c5565"}}>/</span> {section}</div>
-          <div className="top-actions"><span className="status">● DEVELOPMENT PREVIEW</span><button className="secondary" aria-label="Notifications"><Bell size={15}/></button><button className="secondary" aria-label="Account menu"><ChevronDown size={14}/></button></div>
-        </header>
-
-        <div className="content">
-          <div className="page-head">
-            <div><div className="eyebrow">POSTLINE CONTROL CENTER</div><h1>{title}</h1><div className="subtitle">{descriptions[section]}</div></div>
-            <button className="primary" onClick={() => action(section === "Overview" ? "Add domain" : "Create " + section.toLowerCase())}><Plus size={14} style={{display:"inline",verticalAlign:"middle",marginRight:6}}/>{section === "Overview" ? "Add a domain" : "Create new"}</button>
+  const nav = [
+    {label:"Overview" as Section,icon:Activity},{label:"Mailboxes" as Section,icon:Inbox},
+    {label:"Aliases & forwarding" as Section,icon:Send},{label:"Domains" as Section,icon:Globe2},
+    {label:"Team" as Section,icon:Users},{label:"Security" as Section,icon:ShieldAlert},{label:"Settings" as Section,icon:Settings}
+  ];
+  const title=section==="Overview"?"Your email workspace":section;
+  const descriptions:Record<Section,string> = {
+    "Overview":"A clear view of your domains, mailboxes and service health.",
+    "Mailboxes":"Create and manage the inboxes hosted on your domains.",
+    "Aliases & forwarding":"Route extra addresses to the right inboxes.",
+    "Domains":"Verify ownership and configure mail DNS records.",
+    "Team":"Control who can manage this organisation.",
+    "Security":"Review account protection and mail policies.",
+    "Settings":"Manage organisation preferences and defaults."
+  };
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark">p.</div><span className="brand-name">postline</span></div>
+      <div className="workspace-label">Workspace</div>
+      <nav className="nav">{nav.map(({label,icon:Icon})=><button key={label} className={section===label?"active":""} onClick={()=>{setSection(label);setNotice("");setError("");}}><Icon size={16}/><span className="nav-label">{label}</span></button>)}</nav>
+      <div className="sidebar-bottom"><div className="profile"><div className="avatar">{(user.name||user.email)[0].toUpperCase()}</div><div className="profile-copy">{user.name||user.email}<small>{user.role} · Workspace owner</small></div></div></div>
+    </aside>
+    <main className="main">
+      <header className="topbar"><div className="breadcrumb">Workspace <span style={{color:"#4c5565"}}>/</span> {section}</div><div className="top-actions"><span className="status">● DATABASE CONNECTED</span><button className="secondary" onClick={loadData} title="Refresh"><RefreshCw size={14}/></button><button className="secondary" onClick={logout} title="Sign out"><LogOut size={14}/></button></div></header>
+      <div className="content">
+        <div className="page-head"><div><div className="eyebrow">POSTLINE CONTROL CENTER</div><h1>{title}</h1><div className="subtitle">{descriptions[section]}</div></div></div>
+        {error&&<div className="error">{error}</div>}{notice&&<div className="notice">{notice}</div>}
+        {section==="Overview"&&<>
+          <div className="cards">
+            <div className="stat-card"><div className="stat-label">DOMAINS</div><div className="stat-value">{domains.length}</div><div className="stat-foot">{domains.filter(d=>d.status==="VERIFIED").length} verified</div></div>
+            <div className="stat-card"><div className="stat-label">MAILBOXES</div><div className="stat-value">{mailboxes.length}</div><div className="stat-foot">Stored in Postline database</div></div>
+            <div className="stat-card"><div className="stat-label">ALIASES</div><div className="stat-value">{aliases.length}</div><div className="stat-foot">Configured forwarding addresses</div></div>
           </div>
-
-          {notice && <div className="notice">{notice}</div>}
-
-          {section === "Overview" ? (
-            <>
-              <div className="notice"><strong>Setup status:</strong> The dashboard foundation is ready. Mail delivery and inbox storage are not connected yet. Do not change your domain MX records until inbound mail is deployed.</div>
-              <div className="cards">
-                <div className="stat-card"><div className="stat-label">CONNECTED DOMAINS</div><div className="stat-value">0</div><div className="stat-foot">Add a domain to begin setup</div></div>
-                <div className="stat-card"><div className="stat-label">MAILBOXES</div><div className="stat-value">0</div><div className="stat-foot">No inboxes created yet</div></div>
-                <div className="stat-card"><div className="stat-label">MESSAGES PROCESSED</div><div className="stat-value">0</div><div className="stat-foot">Mail provider not connected</div></div>
-              </div>
-              <div className="grid-two">
-                <section className="panel">
-                  <div className="panel-head"><div><div className="panel-title">Your domains</div><div className="panel-sub">Domains managed by this workspace</div></div><button className="secondary" onClick={() => setSection("Domains")}>Manage <ArrowUpRight size={12} style={{display:"inline"}}/></button></div>
-                  <div className="empty"><Globe2 size={24} style={{margin:"0 auto 10px",opacity:.55}}/><div>No domains added</div><div style={{marginTop:6}}>Your custom email domains will appear here.</div></div>
-                </section>
-                <section className="panel">
-                  <div className="panel-head"><div><div className="panel-title">Recent activity</div><div className="panel-sub">Latest workspace events</div></div><Activity size={16} color="#8791a3"/></div>
-                  <div className="activity-row"><div style={{display:"flex",alignItems:"center",gap:10}}><span className="activity-dot"/><span className="activity-copy">Postline workspace created</span></div><span className="activity-time">Just now</span></div>
-                  <div className="activity-row"><div style={{display:"flex",alignItems:"center",gap:10}}><span className="activity-dot" style={{background:"#66748a"}}/><span className="activity-copy">Database schema added</span></div><span className="activity-time">Setup</span></div>
-                  <div className="activity-row"><div style={{display:"flex",alignItems:"center",gap:10}}><span className="activity-dot" style={{background:"#66748a"}}/><span className="activity-copy">Mail integrations pending</span></div><span className="activity-time">Setup</span></div>
-                </section>
-              </div>
-            </>
-          ) : section === "Domains" ? (
-            <section className="panel">
-              <div className="panel-head"><div><div className="panel-title">Domain management</div><div className="panel-sub">Each domain must be verified before mail can be accepted.</div></div><Globe2 size={17} color="#a7f36b"/></div>
-              <div className="empty">No domains yet. Add a domain to generate its verification token and DNS checklist.</div>
-              <button className="primary" onClick={() => action("Add domain")}> <Plus size={13} style={{display:"inline",verticalAlign:"middle",marginRight:5}}/> Add domain</button>
-            </section>
-          ) : section === "Mailboxes" ? (
-            <section className="panel"><div className="panel-head"><div><div className="panel-title">Mailboxes</div><div className="panel-sub">Individual inboxes with their own sign-in and storage quota.</div></div><Mail size={17} color="#a7f36b"/></div><div className="empty">No mailboxes created. Add and verify a domain first.</div></section>
-          ) : section === "Aliases & forwarding" ? (
-            <section className="panel"><div className="panel-title">Aliases & forwarding</div><div className="panel-sub">An alias can deliver to one or more existing mailboxes.</div><div className="empty">No aliases configured.</div></section>
-          ) : section === "Team" ? (
-            <section className="panel"><div className="panel-title">Workspace members</div><div className="panel-sub">Owners can invite admins and members with limited permissions.</div><div className="domain-row"><div className="domain-left"><div className="avatar">B</div><div><div className="domain-name">Baltmaizes</div><div className="domain-meta">Current workspace owner</div></div></div><span className="pill">OWNER</span></div></section>
-          ) : section === "Security" ? (
-            <section className="panel"><div className="panel-title">Security overview</div><div className="domain-row"><div className="domain-left"><ShieldAlert size={18} color="#a7f36b"/><div><div className="domain-name">Domain authentication</div><div className="domain-meta">SPF, DKIM and DMARC checks will appear here.</div></div></div><span className="pill pending">NOT CONFIGURED</span></div><div className="domain-row"><div className="domain-left"><CheckCircle2 size={18} color="#a7f36b"/><div><div className="domain-name">Tenant separation</div><div className="domain-meta">Organisation-scoped data model is in place.</div></div></div><span className="pill">FOUNDATION</span></div></section>
-          ) : (
-            <section className="panel"><div className="panel-title">Workspace settings</div><div className="panel-sub">Preferences, default mailbox quotas and organisation details.</div><div className="empty">Settings controls will be added in the next milestone.</div></section>
-          )}
-          <div style={{display:"flex",justifyContent:"space-between",marginTop:22,color:"#657083",fontSize:10}}><span>POSTLINE · PRIVATE EMAIL INFRASTRUCTURE</span><span>v0.1.0 · DEVELOPMENT</span></div>
-        </div>
-      </main>
-    </div>
-  );
+          <div className="notice"><strong>Mail delivery is not enabled yet.</strong> Account management, domain verification, mailbox records and aliases now use the live database. Inbound mailbox storage and outbound sending still need the mail transport layer.</div>
+          <section className="panel"><div className="panel-head"><div><div className="panel-title">Your domains</div><div className="panel-sub">Domains managed by this workspace</div></div><button className="secondary" onClick={()=>setSection("Domains")}>Manage <ArrowUpRight size={12}/></button></div>
+            {domains.length===0?<div className="empty">No domains yet. Add one to get started.</div>:domains.map(d=><div className="domain-row" key={d.id}><div><div className="domain-name">{d.name}</div><div className="domain-meta">{d.status==="VERIFIED"?"Ownership verified":"Awaiting DNS verification"}</div></div><span className={"pill "+(d.status!=="VERIFIED"?"pending":"")}>{d.status}</span></div>)}
+          </section>
+        </>}
+        {section==="Domains"&&<div className="stack">
+          <section className="panel"><div className="panel-head"><div><div className="panel-title">Add a domain</div><div className="panel-sub">Register a domain you own, then prove ownership with a TXT record.</div></div><Globe2 size={17} color="#a7f36b"/></div><form className="inline-form" onSubmit={addDomain}><input value={domainName} onChange={e=>setDomainName(e.target.value)} placeholder="example.com" required/><button className="primary" disabled={busy}><Plus size={14}/> Add domain</button></form></section>
+          <section className="panel"><div className="panel-title">Your domains</div>{domains.length===0?<div className="empty">No domains registered.</div>:domains.map(d=><div className="domain-card" key={d.id}><div className="domain-row"><div><div className="domain-name">{d.name}</div><div className="domain-meta">Added {new Date(d.created_at).toLocaleDateString()}</div></div><span className={"pill "+(d.status!=="VERIFIED"?"pending":"")}>{d.status}</span></div>{d.status!=="VERIFIED"&&<div className="dns-box"><div className="domain-meta">Add this DNS record at your domain provider</div><div className="dns-line"><b>Type</b><code>TXT</code></div><div className="dns-line"><b>Name</b><code>{d.dns.name}</code><button className="icon-btn" onClick={()=>copy(d.dns.name,d.id+"n")}>{copied===d.id+"n"?<Check size={13}/>:<Copy size={13}/>}</button></div><div className="dns-line"><b>Value</b><code>{d.dns.value}</code><button className="icon-btn" onClick={()=>copy(d.dns.value,d.id+"v")}>{copied===d.id+"v"?<Check size={13}/>:<Copy size={13}/>}</button></div><button className="secondary verify" onClick={()=>verifyDomain(d.id)} disabled={busy}><RefreshCw size={13}/> Check DNS verification</button></div>}<div className="row-end"><button className="danger-btn" onClick={()=>removeDomain(d.id)}><Trash2 size={13}/> Delete domain</button></div></div>)}</section>
+        </div>}
+        {section==="Mailboxes"&&<div className="stack">
+          <section className="panel"><div className="panel-title">Create mailbox</div><div className="panel-sub">Only verified domains can have mailboxes.</div><form className="inline-form" onSubmit={addMailbox}><input value={mailLocal} onChange={e=>setMailLocal(e.target.value)} placeholder="hello" required/><select value={mailDomain} onChange={e=>setMailDomain(e.target.value)} required><option value="">Select domain</option>{domains.filter(d=>d.status==="VERIFIED").map(d=><option key={d.id} value={d.id}>@{d.name}</option>)}</select><button className="primary" disabled={busy||!domains.some(d=>d.status==="VERIFIED")}><Plus size={14}/> Create</button></form>{temporaryPassword&&<div className="notice password-notice"><b>Temporary mailbox password</b><div className="password-line"><code>{temporaryPassword}</code><button className="icon-btn" onClick={()=>copy(temporaryPassword,"pass")}>{copied==="pass"?<Check size={13}/>:<Copy size={13}/>}</button></div><small>Save this now. It is not shown again.</small></div>}</section>
+          <section className="panel"><div className="panel-title">Mailboxes</div>{mailboxes.length===0?<div className="empty">No mailboxes created.</div>:mailboxes.map(m=><div className="domain-row" key={m.id}><div><div className="domain-name">{m.local_part}@{m.domain}</div><div className="domain-meta">{m.display_name||"Mailbox"} · {m.status}</div></div><span className="pill">{m.status}</span></div>)}</section>
+        </div>}
+        {section==="Aliases & forwarding"&&<div className="stack">
+          <section className="panel"><div className="panel-title">Create alias</div><div className="panel-sub">Forwarding rules are stored here. Delivery activates when inbound routing is connected.</div><form className="stack-form" onSubmit={addAlias}><div className="inline-form"><input value={aliasLocal} onChange={e=>setAliasLocal(e.target.value)} placeholder="support" required/><select value={aliasDomain} onChange={e=>setAliasDomain(e.target.value)} required><option value="">Select domain</option>{domains.map(d=><option key={d.id} value={d.id}>@{d.name}</option>)}</select></div><input value={aliasTargets} onChange={e=>setAliasTargets(e.target.value)} placeholder="target@example.com, other@example.com" required/><button className="primary" disabled={busy||!domains.length}><Plus size={14}/> Create alias</button></form></section>
+          <section className="panel"><div className="panel-title">Configured aliases</div>{aliases.length===0?<div className="empty">No aliases configured.</div>:aliases.map(a=><div className="domain-row" key={a.id}><div><div className="domain-name">{a.local_part}@{a.domain}</div><div className="domain-meta">Forwards to {a.targets.join(", ")}</div></div><button className="danger-btn" onClick={()=>removeAlias(a.id)}><Trash2 size={13}/> Delete</button></div>)}</section>
+        </div>}
+        {section==="Team"&&<section className="panel"><div className="panel-title">Workspace members</div><div className="domain-row"><div><div className="domain-name">{user.email}</div><div className="domain-meta">Current account</div></div><span className="pill">{user.role}</span></div><div className="empty">Invitations and additional team roles are not enabled yet.</div></section>}
+        {section==="Security"&&<section className="panel"><div className="panel-title">Security overview</div><div className="domain-row"><div><div className="domain-name">Account passwords</div><div className="domain-meta">PBKDF2-SHA256 password hashing with 210,000 iterations.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Session cookies</div><div className="domain-meta">Secure, HTTP-only, same-site cookies.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Domain verification</div><div className="domain-meta">DNS TXT challenge required before mailbox creation.</div></div><span className="pill">ENABLED</span></div></section>}
+        {section==="Settings"&&<section className="panel"><div className="panel-title">Workspace settings</div><div className="panel-sub">Workspace: {user.name||user.email}</div><div className="empty">More settings will be added after mail delivery is connected.</div></section>}
+        <div className="footer-line"><span>POSTLINE · PRIVATE EMAIL INFRASTRUCTURE</span><span>v0.2.0 · DATABASE CONNECTED</span></div>
+      </div>
+    </main>
+  </div>;
 }
