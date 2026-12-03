@@ -11,6 +11,7 @@ type User = { id:string; email:string; name:string|null; role:string };
 type Domain = { id:string; name:string; status:string; verification_token:string; dns:{type:string;name:string;value:string} };
 type Mailbox = { id:string; local_part:string; display_name:string|null; status:string; quota_bytes:number; domain:string };
 type Alias = { id:string; local_part:string; targets:string[]; enabled:number; domain:string };
+type TeamMember = { membership_id:string; id:string; email:string; name:string|null; role:string };
 type Section = "Overview" | "Mailboxes" | "Aliases & forwarding" | "Domains" | "Team" | "Security" | "Settings";
 
 async function api(path:string, options:RequestInit={}) {
@@ -23,12 +24,18 @@ async function api(path:string, options:RequestInit={}) {
 export default function Home() {
   const [user,setUser] = useState<User|null>(null);
   const [checking,setChecking] = useState(true);
-  const [mode,setMode] = useState<"login"|"register">("register");
+  const [mode,setMode] = useState<"login"|"register">("login");
   const [auth,setAuth] = useState({name:"",email:"",password:""});
   const [section,setSection] = useState<Section>("Overview");
   const [domains,setDomains] = useState<Domain[]>([]);
   const [mailboxes,setMailboxes] = useState<Mailbox[]>([]);
   const [aliases,setAliases] = useState<Alias[]>([]);
+  const [team,setTeam] = useState<TeamMember[]>([]);
+  const [teamEmail,setTeamEmail] = useState("");
+  const [teamName,setTeamName] = useState("");
+  const [teamRole,setTeamRole] = useState("MEMBER");
+  const [teamPassword,setTeamPassword] = useState("");
+  const [issuedPassword,setIssuedPassword] = useState("");
   const [domainName,setDomainName] = useState("");
   const [mailLocal,setMailLocal] = useState("");
   const [mailDomain,setMailDomain] = useState("");
@@ -42,8 +49,8 @@ export default function Home() {
   const [copied,setCopied] = useState("");
 
   async function loadData() {
-    const [d,m,a] = await Promise.all([api("domains"),api("mailboxes"),api("aliases")]);
-    setDomains(d.domains||[]); setMailboxes(m.mailboxes||[]); setAliases(a.aliases||[]);
+    const [d,m,a,t] = await Promise.all([api("domains"),api("mailboxes"),api("aliases"),api("team")]);
+    setDomains(d.domains||[]); setMailboxes(m.mailboxes||[]); setAliases(a.aliases||[]); setTeam(t.members||[]);
     if (!mailDomain && d.domains?.length) setMailDomain(d.domains[0].id);
     if (!aliasDomain && d.domains?.length) setAliasDomain(d.domains[0].id);
   }
@@ -64,7 +71,7 @@ export default function Home() {
     });
   }
   async function logout() {
-    await run(async()=>{await api("auth/logout",{method:"POST"});setUser(null);setDomains([]);setMailboxes([]);setAliases([]);});
+    await run(async()=>{await api("auth/logout",{method:"POST"});setUser(null);setDomains([]);setMailboxes([]);setAliases([]);setTeam([]);});
   }
   async function addDomain(e:React.FormEvent) {
     e.preventDefault();
@@ -85,7 +92,7 @@ export default function Home() {
     e.preventDefault();
     await run(async()=>{await api("aliases",{method:"POST",body:JSON.stringify({localPart:aliasLocal,domainId:aliasDomain,targets:aliasTargets.split(",").map(x=>x.trim()).filter(Boolean)})});setAliasLocal("");setAliasTargets("");await loadData();setNotice("Alias created.");});
   }
-  async function removeAlias(id:string) {
+  function generateTeamPassword() {\n    const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_-";\n    const bytes=crypto.getRandomValues(new Uint8Array(24));\n    setTeamPassword(Array.from(bytes,b=>alphabet[b%alphabet.length]).join(""));\n    setIssuedPassword("");\n  }\n  async function addTeamMember(e:React.FormEvent) {\n    e.preventDefault();\n    await run(async()=>{\n      const r=await api("team",{method:"POST",body:JSON.stringify({email:teamEmail,name:teamName,role:teamRole,password:teamPassword})});\n      setIssuedPassword(r.temporaryPassword);setTeamEmail("");setTeamName("");setTeamPassword("");await loadData();setNotice("Team member created. Copy their temporary password and share it with them securely.");\n    });\n  }\n  async function removeTeamMember(id:string) {\n    if(!confirm("Remove this member from the workspace?")) return;\n    await run(async()=>{await api("team/"+id,{method:"DELETE"});await loadData();});\n  }\n  async function removeAlias(id:string) {
     await run(async()=>{await api("aliases/"+id,{method:"DELETE"});await loadData();});
   }
   async function copy(value:string,key:string) {
@@ -156,7 +163,10 @@ export default function Home() {
           <section className="panel"><div className="panel-title">Create alias</div><div className="panel-sub">Forwarding rules are stored here. Delivery activates when inbound routing is connected.</div><form className="stack-form" onSubmit={addAlias}><div className="inline-form"><input value={aliasLocal} onChange={e=>setAliasLocal(e.target.value)} placeholder="support" required/><select value={aliasDomain} onChange={e=>setAliasDomain(e.target.value)} required><option value="">Select domain</option>{domains.map(d=><option key={d.id} value={d.id}>@{d.name}</option>)}</select></div><input value={aliasTargets} onChange={e=>setAliasTargets(e.target.value)} placeholder="target@example.com, other@example.com" required/><button className="primary" disabled={busy||!domains.length}><Plus size={14}/> Create alias</button></form></section>
           <section className="panel"><div className="panel-title">Configured aliases</div>{aliases.length===0?<div className="empty">No aliases configured.</div>:aliases.map(a=><div className="domain-row" key={a.id}><div><div className="domain-name">{a.local_part}@{a.domain}</div><div className="domain-meta">Forwards to {a.targets.join(", ")}</div></div><button className="danger-btn" onClick={()=>removeAlias(a.id)}><Trash2 size={13}/> Delete</button></div>)}</section>
         </div>}
-        {section==="Team"&&<section className="panel"><div className="panel-title">Workspace members</div><div className="domain-row"><div><div className="domain-name">{user.email}</div><div className="domain-meta">Current account</div></div><span className="pill">{user.role}</span></div><div className="empty">Invitations and additional team roles are not enabled yet.</div></section>}
+        {section==="Team"&&<div className="stack">
+          {["OWNER","ADMIN"].includes(user.role)&&<section className="panel"><div className="panel-title">Add a team member</div><div className="panel-sub">Create a login for someone in your workspace and generate a one-time password for them.</div><form className="stack-form" onSubmit={addTeamMember}><div className="inline-form"><input type="text" value={teamName} onChange={e=>setTeamName(e.target.value)} placeholder="Full name"/><input type="email" required value={teamEmail} onChange={e=>setTeamEmail(e.target.value)} placeholder="teammate@example.com"/></div><div className="inline-form"><select value={teamRole} onChange={e=>setTeamRole(e.target.value)}><option value="MEMBER">Member</option>{user.role==="OWNER"&&<option value="ADMIN">Admin</option>}</select><input type="text" required minLength={12} value={teamPassword} onChange={e=>setTeamPassword(e.target.value)} placeholder="Generate a temporary password"/></div><div className="inline-form"><button type="button" className="secondary" onClick={generateTeamPassword}>Generate random password</button><button className="primary" disabled={busy||!teamPassword}>Create team login</button></div></form>{issuedPassword&&<div className="notice password-notice"><b>Temporary login password — copy it now</b><div className="password-line"><code>{issuedPassword}</code><button className="icon-btn" type="button" onClick={()=>copy(issuedPassword,"team-pass")}>{copied==="team-pass"?<Check size={13}/>:<Copy size={13}/>}</button></div><small>The password is stored as a hash and won't be shown again after you leave this page.</small></div>}</section>}
+          <section className="panel"><div className="panel-title">Workspace members</div>{team.map(m=><div className="domain-row" key={m.membership_id}><div><div className="domain-name">{m.name||m.email}</div><div className="domain-meta">{m.email}</div></div><div className="member-actions"><span className="pill">{m.role}</span>{m.role!=="OWNER"&&m.id!==user.id&&["OWNER","ADMIN"].includes(user.role)&&<button className="danger-btn" onClick={()=>removeTeamMember(m.membership_id)}><Trash2 size={13}/> Remove</button>}</div></div>)}</section>
+        </div>}
         {section==="Security"&&<section className="panel"><div className="panel-title">Security overview</div><div className="domain-row"><div><div className="domain-name">Account passwords</div><div className="domain-meta">PBKDF2-SHA256 password hashing with 210,000 iterations.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Session cookies</div><div className="domain-meta">Secure, HTTP-only, same-site cookies.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Domain verification</div><div className="domain-meta">DNS TXT challenge required before mailbox creation.</div></div><span className="pill">ENABLED</span></div></section>}
         {section==="Settings"&&<section className="panel"><div className="panel-title">Workspace settings</div><div className="panel-sub">Workspace: {user.name||user.email}</div><div className="empty">More settings will be added after mail delivery is connected.</div></section>}
         <div className="footer-line"><span>POSTLINE · PRIVATE EMAIL INFRASTRUCTURE</span><span>v0.2.0 · DATABASE CONNECTED</span></div>
