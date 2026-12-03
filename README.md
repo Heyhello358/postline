@@ -26,6 +26,14 @@ This repository is the application foundation, not a live email provider yet. Th
 4. Run `npm run db:generate` and `npm run db:push`.
 5. Run `npm run dev` and open http://localhost:3000.
 
+## Cloudflare Pages
+
+The dashboard preview is configured for a static export. The Cloudflare Pages project uses:
+
+- Build command: `npm run build`
+- Output directory: `out`
+- Production branch: `main`
+
 ## Mail infrastructure
 
 Do not point a production domain's MX records at this project until an inbound mail receiver and durable mailbox storage are deployed and tested. Cloudflare Email Routing by itself forwards/processes inbound mail; it is not a complete IMAP mailbox host. Outbound delivery also needs an enabled provider account and verified sending domains.
