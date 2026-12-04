@@ -33,6 +33,8 @@ export default function Home() {
   const [totpSecret,setTotpSecret] = useState("");
   const [totpCode,setTotpCode] = useState("");
   const [securityPasskeys,setSecurityPasskeys] = useState<any[]>([]);
+  const [recoveryCodes,setRecoveryCodes] = useState<string[]>([]);
+  const [recoveryCodesRemaining,setRecoveryCodesRemaining] = useState(0);
   const [auth,setAuth] = useState({name:"",email:"",password:""});
   const [section,setSection] = useState<Section>("Overview");
   const [domains,setDomains] = useState<Domain[]>([]);
@@ -66,6 +68,7 @@ export default function Home() {
     const r=await api("security/totp/status");
     setTotpEnabled(!!r.totpEnabled);
     setSecurityPasskeys(r.passkeys||[]);
+    setRecoveryCodesRemaining(r.recoveryCodesRemaining||0);
   }
   useEffect(() => {
     api("me").then(async r => { setUser(r.user); if(r.user) { await loadData(); await loadSecurity(); } }).catch(e=>setError(e.message)).finally(()=>setChecking(false));
@@ -103,7 +106,7 @@ export default function Home() {
   }
   async function enableTotp(e:React.FormEvent) {
     e.preventDefault();
-    await run(async()=>{await api("security/totp/enable",{method:"POST",body:JSON.stringify({code:totpCode})});setTotpSecret("");setTotpCode("");await loadSecurity();setNotice("Two-factor authentication is enabled.");});
+    await run(async()=>{const r=await api("security/totp/enable",{method:"POST",body:JSON.stringify({code:totpCode})});setRecoveryCodes(r.recoveryCodes||[]);setTotpSecret("");setTotpCode("");await loadSecurity();setNotice("Two-factor authentication is enabled. Save your recovery codes now.");});
   }
   async function disableTotp(e:React.FormEvent) {
     e.preventDefault();
@@ -174,7 +177,7 @@ export default function Home() {
     <p className="subtitle">{mode==="register"?"Set up your Postline control panel.":"Sign in to manage your email domains."}</p>
     {mode==="register"&&<label>Your name<input value={auth.name} onChange={e=>setAuth({...auth,name:e.target.value})} placeholder="Name" autoComplete="name"/></label>}
     <label>Email address<input type="email" required value={auth.email} onChange={e=>setAuth({...auth,email:e.target.value})} placeholder="you@example.com" autoComplete="email"/></label>
-    {mode==="twofactor"?<label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\\D/g,""))} placeholder="000000"/></label>:<label>Password<input type="password" required minLength={mode==="register"?8:undefined} value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})} placeholder={mode==="register"?"At least 8 characters":"Your password"} autoComplete={mode==="register"?"new-password":"current-password"}/></label>}
+    {mode==="twofactor"?<label>Authenticator or recovery code<input autoComplete="one-time-code" maxLength={14} required value={totpCode} onChange={e=>setTotpCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g,""))} placeholder="000000 or XXXX-XXXX-XXXX"/></label>:<label>Password<input type="password" required minLength={mode==="register"?8:undefined} value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})} placeholder={mode==="register"?"At least 8 characters":"Your password"} autoComplete={mode==="register"?"new-password":"current-password"}/></label>}
     {error&&<div className="error">{error}</div>}
     <button className="primary full" disabled={busy}>{busy?<LoaderCircle size={15} className="spin"/>:mode==="register"?"Create account":mode==="twofactor"?"Verify code":"Sign in"}</button>
     {mode==="login"&&<button type="button" className="secondary full" disabled={busy||!auth.email.trim()} onClick={startPasskeyLogin}>Sign in with a passkey</button>}
@@ -237,10 +240,11 @@ export default function Home() {
           <section className="panel"><div className="panel-title">Workspace members</div>{team.map(m=><div className="domain-row" key={m.membership_id}><div><div className="domain-name">{m.name||m.email}</div><div className="domain-meta">{m.email}</div></div><div className="member-actions"><span className="pill">{m.role}</span>{m.role!=="OWNER"&&m.id!==user.id&&["OWNER","ADMIN"].includes(user.role)&&<button className="danger-btn" onClick={()=>removeTeamMember(m.membership_id)}><Trash2 size={13}/> Remove</button>}</div></div>)}</section>
         </div>}
         {section==="Security"&&<div className="stack">
-          <section className="panel"><div className="panel-head"><div><div className="panel-title">Two-factor authentication</div><div className="panel-sub">Use an authenticator app to protect password sign-ins.</div></div><span className={"pill "+(!totpEnabled?"pending":"")}>{totpEnabled?"ENABLED":"DISABLED"}</span></div>
+          <section className="panel"><div className="panel-head"><div><div className="panel-title">Two-factor authentication</div><div className="panel-sub">Use an authenticator app to protect password sign-ins. {totpEnabled?recoveryCodesRemaining+" recovery codes remaining.":""}</div></div><span className={"pill "+(!totpEnabled?"pending":"")}>{totpEnabled?"ENABLED":"DISABLED"}</span></div>
             {!totpEnabled&&!totpSecret&&<button className="primary" onClick={beginTotpSetup} disabled={busy}>Set up authenticator</button>}
             {totpSecret&&<form className="stack-form" onSubmit={enableTotp}><div className="notice"><b>Authenticator setup key</b><div className="password-line"><code>{totpSecret}</code><button type="button" className="icon-btn" onClick={()=>copy(totpSecret,"totp-secret")}>{copied==="totp-secret"?<Check size={13}/>:<Copy size={13}/>}</button></div><small>In your authenticator app, add an account manually using this key. Choose time-based codes (TOTP).</small></div><label>Six-digit verification code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\\D/g,""))} placeholder="000000"/></label><button className="primary" disabled={busy}>Verify and enable 2FA</button></form>}
             {totpEnabled&&<form className="inline-form" onSubmit={disableTotp}><input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\\D/g,""))} placeholder="Current authenticator code"/><button className="danger-btn" disabled={busy}>Disable 2FA</button></form>}
+            {recoveryCodes.length>0&&<div className="notice"><b>Save these one-time recovery codes</b><div className="domain-meta">Each code works once if you lose access to your authenticator. They will not be shown again.</div><div className="stack-form">{recoveryCodes.map(code=><code key={code}>{code}</code>)}</div><button type="button" className="secondary" onClick={()=>copy(recoveryCodes.join("\\n"),"recovery-codes")}>{copied==="recovery-codes"?<Check size={13}/>:<Copy size={13}/>} Copy recovery codes</button><button type="button" className="secondary" onClick={()=>setRecoveryCodes([])}>I saved these codes</button></div>}
           </section>
           <section className="panel"><div className="panel-head"><div><div className="panel-title">Passkeys</div><div className="panel-sub">Sign in using a device PIN, fingerprint, face recognition or a security key.</div></div><button className="primary" onClick={addPasskey} disabled={busy}>Add passkey</button></div>
             {securityPasskeys.length===0?<div className="empty">No passkeys registered yet.</div>:securityPasskeys.map((p:any)=><div className="domain-row" key={p.id}><div><div className="domain-name">Passkey</div><div className="domain-meta">Added {new Date(p.created_at).toLocaleDateString()} · {p.device_type||"Authenticator"}{p.backed_up?" · Synced":""}</div></div><button className="danger-btn" onClick={()=>removePasskey(p.id)} disabled={busy}><Trash2 size={13}/> Remove</button></div>)}
