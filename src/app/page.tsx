@@ -142,12 +142,18 @@ export default function Home() {
     await run(async()=>{await api("aliases",{method:"POST",body:JSON.stringify({localPart:aliasLocal,domainId:aliasDomain,targets:aliasTargets.split(",").map(x=>x.trim()).filter(Boolean)})});setAliasLocal("");setAliasTargets("");await loadData();setNotice("Alias created.");});
   }
   function generateTeamPassword() {
-    const upper="ABCDEFGHJKLMNPQRSTUVWXYZ", digits="23456789", symbols="!@#$%_-", alphabet=upper+"abcdefghijkmnopqrstuvwxyz"+digits+symbols;
-    const bytes=crypto.getRandomValues(new Uint8Array(24));
-    const chars=[upper[bytes[0]%upper.length],upper[bytes[1]%upper.length],digits[bytes[2]%digits.length],digits[bytes[3]%digits.length],digits[bytes[4]%digits.length],symbols[bytes[5]%symbols.length]];
-    for(let i=6;i<24;i++)chars.push(alphabet[bytes[i]%alphabet.length]);
-    for(let i=chars.length-1;i>0;i--){const j=bytes[i]% (i+1);[chars[i],chars[j]]=[chars[j],chars[i]];}
-    setTeamPassword(chars.join(""));
+    const capitals="ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const letters="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    const digits="23456789";
+    const symbols="!@#$%_-";
+    const pick=(set:string) => {
+      const value=new Uint32Array(1);
+      crypto.getRandomValues(value);
+      return set[value[0]%set.length];
+    };
+    // Fixed format: (CL) C S N N N C C
+    const password=pick(capitals)+pick(letters)+pick(symbols)+pick(digits)+pick(digits)+pick(digits)+pick(letters)+pick(letters);
+    setTeamPassword(password);
     setIssuedPassword("");
   }
   async function addTeamMember(e: React.FormEvent) {
