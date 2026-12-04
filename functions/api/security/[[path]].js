@@ -196,11 +196,11 @@ export async function onRequest({request,env,params}) {
       if(!user)return json({error:"Sign in to continue."},401);
       const saved=await env.DB.prepare("SELECT challenge FROM auth_challenges WHERE id=? AND user_id=? AND purpose='passkey-register' AND expires_at>?").bind(String(data.challengeId||""),user.id,Math.floor(Date.now()/1000)).first();
       if(!saved)return json({error:"Passkey registration expired. Start again."},400);
+      await env.DB.prepare("DELETE FROM auth_challenges WHERE id=?").bind(String(data.challengeId)).run();
       const verification=await verifyRegistrationResponse({response:data.response,expectedChallenge:saved.challenge,expectedOrigin:ORIGIN,expectedRPID:RP_ID,requireUserVerification:true,supportedAlgorithmIDs:[-7,-257]});
       if(!verification.verified||!verification.registrationInfo)return json({error:"Passkey verification failed."},400);
       const cred=verification.registrationInfo.credential;
       await env.DB.prepare("INSERT INTO webauthn_credentials (id,user_id,credential_id,public_key,counter,transports,device_type,backed_up) VALUES (?,?,?,?,?,?,?,?)").bind(uid(),user.id,cred.id,b64(cred.publicKey),cred.counter,JSON.stringify(cred.transports||data.response?.response?.transports||[]),verification.registrationInfo.credentialDeviceType,verification.registrationInfo.credentialBackedUp?1:0).run();
-      await env.DB.prepare("DELETE FROM auth_challenges WHERE id=?").bind(String(data.challengeId)).run();
       return json({verified:true});
     }
     if(path.startsWith("passkeys/")&&method==="DELETE") {
@@ -224,6 +224,7 @@ export async function onRequest({request,env,params}) {
     if(path==="passkeys/login/verify"&&method==="POST") {
       const saved=await env.DB.prepare("SELECT user_id,challenge FROM auth_challenges WHERE id=? AND purpose='passkey-login' AND expires_at>?").bind(String(data.challengeId||""),Math.floor(Date.now()/1000)).first();
       if(!saved)return json({error:"Passkey sign-in expired. Try again."},400);
+      await env.DB.prepare("DELETE FROM auth_challenges WHERE id=?").bind(String(data.challengeId)).run();
       const credential=await env.DB.prepare("SELECT * FROM webauthn_credentials WHERE user_id=? AND credential_id=?").bind(saved.user_id,String(data.response?.id||"")).first();
       if(!credential)return json({error:"This passkey is not registered to the account."},401);
       const verification=await verifyAuthenticationResponse({
@@ -232,7 +233,6 @@ export async function onRequest({request,env,params}) {
       });
       if(!verification.verified)return json({error:"Passkey verification failed."},401);
       await env.DB.prepare("UPDATE webauthn_credentials SET counter=?,last_used_at=CURRENT_TIMESTAMP,device_type=?,backed_up=? WHERE id=?").bind(verification.authenticationInfo.newCounter,verification.authenticationInfo.credentialDeviceType,verification.authenticationInfo.credentialBackedUp?1:0,credential.id).run();
-      await env.DB.prepare("DELETE FROM auth_challenges WHERE id=?").bind(String(data.challengeId)).run();
       const session=await issueSession(env,saved.user_id);
       if(!session)return json({error:"This account has no workspace."},403);
       return json({user:session.user},200,{"set-cookie":session.cookie});
