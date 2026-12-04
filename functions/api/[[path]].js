@@ -108,7 +108,8 @@ async function handleRequest({ request, env }) {
     const password=String(data.password||"");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254) return json({error:"Enter a valid email address."},400);
     if (!["ADMIN","MEMBER"].includes(role)) return json({error:"Choose ADMIN or MEMBER."},400);
-    if (password.length<12 || password.length>128) return json({error:"Generated password must be 12–128 characters."},400);
+    if (password.length<8 || password.length>128) return json({error:"Password must be 8–128 characters."},400);
+    if (!/(?=(?:.*[A-Z]){2,})(?=(?:.*[0-9]){3,})(?=.*[^A-Za-z0-9])/.test(password)) return json({error:"Use at least 2 capital letters, 3 numbers and 1 symbol."},400);
     if (role==="ADMIN" && user.role!=="OWNER") return json({error:"Only the workspace owner can add admins."},403);
     const existing=await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
     if (existing) return json({error:"That email already has a Postline account. Team invitations for existing accounts are not supported yet."},409);
