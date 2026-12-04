@@ -63,8 +63,8 @@ async function verifyTotp(secret,code,lastCounter=-1) {
   for(const counter of [current-1,current,current+1]){
     if(counter<=lastCounter)continue;
     const msg=new Uint8Array(8);
-    let n=BigInt(counter);
-    for(let i=7;i>=0;i--){msg[i]=Number(n&255n);n>>=8n;}
+    let n=counter;
+    for(let i=7;i>=0;i--){msg[i]=n%256;n=Math.floor(n/256);}
     const mac=new Uint8Array(await crypto.subtle.sign("HMAC",key,msg));
     const offset=mac[mac.length-1]&15;
     const binary=((mac[offset]&127)<<24)|(mac[offset+1]<<16)|(mac[offset+2]<<8)|mac[offset+3];
