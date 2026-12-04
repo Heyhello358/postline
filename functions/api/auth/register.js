@@ -15,7 +15,8 @@ export async function onRequest({request,env}) {
     const name=String(data.name||"").trim().slice(0,80);
     const password=String(data.password||"");
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254) return Response.json({error:"Enter a valid email address."},{status:400});
-    if(password.length<8||password.length>128) return Response.json({error:"Password must be at least 8 characters (maximum 128)."},{status:400});
+    if(password.length<8||password.length>128) return Response.json({error:"Password must be 8–128 characters."},{status:400});
+    if(!/(?=(?:.*[A-Z]){2,})(?=(?:.*[0-9]){3,})(?=.*[^A-Za-z0-9])/.test(password)) return Response.json({error:"Use at least 2 capital letters, 3 numbers and 1 symbol."},{status:400});
     if(await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first()) return Response.json({error:"An account with that email already exists."},{status:409});
     const userId=uid(),orgId=uid(),sid=uid(),passwordHash=await hashPassword(password);
     await env.DB.prepare("INSERT INTO users (id,email,name,password_hash) VALUES (?,?,?,?)").bind(userId,email,name||null,passwordHash).run();
