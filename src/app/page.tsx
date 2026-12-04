@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import {
   Activity, Inbox, Send, Globe2, Users, ShieldAlert, Settings, Plus,
   Bell, ChevronDown, Mail, Copy, Check, Trash2, RefreshCw, LogOut, Lock,
@@ -26,7 +27,12 @@ async function api(path:string, options:RequestInit={}) {
 export default function Home() {
   const [user,setUser] = useState<User|null>(null);
   const [checking,setChecking] = useState(true);
-  const [mode,setMode] = useState<"login"|"register">("login");
+  const [mode,setMode] = useState<"login"|"register"|"twofactor">("login");
+  const [loginChallenge,setLoginChallenge] = useState("");
+  const [totpEnabled,setTotpEnabled] = useState(false);
+  const [totpSecret,setTotpSecret] = useState("");
+  const [totpCode,setTotpCode] = useState("");
+  const [securityPasskeys,setSecurityPasskeys] = useState<any[]>([]);
   const [auth,setAuth] = useState({name:"",email:"",password:""});
   const [section,setSection] = useState<Section>("Overview");
   const [domains,setDomains] = useState<Domain[]>([]);
@@ -56,8 +62,13 @@ export default function Home() {
     if (!mailDomain && d.domains?.length) setMailDomain(d.domains[0].id);
     if (!aliasDomain && d.domains?.length) setAliasDomain(d.domains[0].id);
   }
+  async function loadSecurity() {
+    const r=await api("security/totp/status");
+    setTotpEnabled(!!r.totpEnabled);
+    setSecurityPasskeys(r.passkeys||[]);
+  }
   useEffect(() => {
-    api("me").then(async r => { setUser(r.user); if(r.user) await loadData(); }).catch(e=>setError(e.message)).finally(()=>setChecking(false));
+    api("me").then(async r => { setUser(r.user); if(r.user) { await loadData(); await loadSecurity(); } }).catch(e=>setError(e.message)).finally(()=>setChecking(false));
   }, []);
 
   async function run(action:()=>Promise<void>) {
@@ -68,9 +79,42 @@ export default function Home() {
   async function authenticate(e:React.FormEvent) {
     e.preventDefault();
     await run(async()=>{
+      if(mode==="twofactor") {
+        const data=await api("security/totp/login",{method:"POST",body:JSON.stringify({challengeId:loginChallenge,code:totpCode})});
+        setUser(data.user); setLoginChallenge(""); setTotpCode(""); await loadData(); await loadSecurity(); setNotice("Signed in successfully.");
+        return;
+      }
       const data=await api("auth/"+mode,{method:"POST",body:JSON.stringify(auth)});
-      setUser(data.user); await loadData(); setNotice(mode==="register"?"Your Postline workspace is ready.":"Signed in successfully.");
+      if(data.requiresTwoFactor) { setLoginChallenge(data.challengeId); setMode("twofactor"); setNotice("Enter the six-digit code from your authenticator app."); return; }
+      setUser(data.user); await loadData(); await loadSecurity(); setNotice(mode==="register"?"Your Postline workspace is ready.":"Signed in successfully.");
     });
+  }
+  async function startPasskeyLogin() {
+    await run(async()=>{
+      if(!auth.email.trim()) throw new Error("Enter your account email first.");
+      const start=await api("security/passkeys/login/options",{method:"POST",body:JSON.stringify({email:auth.email})});
+      const response=await startAuthentication({optionsJSON:start.options});
+      const result=await api("security/passkeys/login/verify",{method:"POST",body:JSON.stringify({challengeId:start.challengeId,response})});
+      setUser(result.user); await loadData(); await loadSecurity(); setNotice("Signed in with your passkey.");
+    });
+  }
+  async function beginTotpSetup() {
+    await run(async()=>{const r=await api("security/totp/setup",{method:"POST"});setTotpSecret(r.secret);setTotpCode("");setNotice("Add the secret to your authenticator app, then enter its six-digit code.");});
+  }
+  async function enableTotp(e:React.FormEvent) {
+    e.preventDefault();
+    await run(async()=>{await api("security/totp/enable",{method:"POST",body:JSON.stringify({code:totpCode})});setTotpSecret("");setTotpCode("");await loadSecurity();setNotice("Two-factor authentication is enabled.");});
+  }
+  async function disableTotp(e:React.FormEvent) {
+    e.preventDefault();
+    await run(async()=>{await api("security/totp/disable",{method:"POST",body:JSON.stringify({code:totpCode})});setTotpCode("");await loadSecurity();setNotice("Two-factor authentication is disabled.");});
+  }
+  async function addPasskey() {
+    await run(async()=>{const start=await api("security/passkeys/register/options",{method:"POST"});const response=await startRegistration({optionsJSON:start.options});await api("security/passkeys/register/verify",{method:"POST",body:JSON.stringify({challengeId:start.challengeId,response})});await loadSecurity();setNotice("Passkey added to your account.");});
+  }
+  async function removePasskey(id:string) {
+    if(!confirm("Remove this passkey from your account?"))return;
+    await run(async()=>{await api("security/passkeys/"+id,{method:"DELETE"});await loadSecurity();setNotice("Passkey removed.");});
   }
   async function logout() {
     await run(async()=>{await api("auth/logout",{method:"POST"});setUser(null);setDomains([]);setMailboxes([]);setAliases([]);setTeam([]);});
@@ -130,10 +174,11 @@ export default function Home() {
     <p className="subtitle">{mode==="register"?"Set up your Postline control panel.":"Sign in to manage your email domains."}</p>
     {mode==="register"&&<label>Your name<input value={auth.name} onChange={e=>setAuth({...auth,name:e.target.value})} placeholder="Name" autoComplete="name"/></label>}
     <label>Email address<input type="email" required value={auth.email} onChange={e=>setAuth({...auth,email:e.target.value})} placeholder="you@example.com" autoComplete="email"/></label>
-    <label>Password<input type="password" required minLength={12} value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})} placeholder="At least 12 characters" autoComplete={mode==="register"?"new-password":"current-password"}/></label>
+    {mode==="twofactor"?<label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\\D/g,""))} placeholder="000000"/></label>:<label>Password<input type="password" required minLength={mode==="register"?8:undefined} value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})} placeholder={mode==="register"?"At least 8 characters":"Your password"} autoComplete={mode==="register"?"new-password":"current-password"}/></label>}
     {error&&<div className="error">{error}</div>}
-    <button className="primary full" disabled={busy}>{busy?<LoaderCircle size={15} className="spin"/>:mode==="register"?"Create account":"Sign in"}</button>
-    <div className="auth-switch">{mode==="register"?"Already have an account?":"New to Postline?"} <button type="button" onClick={()=>{setMode(mode==="register"?"login":"register");setError("");}}>{mode==="register"?"Sign in":"Create account"}</button></div>
+    <button className="primary full" disabled={busy}>{busy?<LoaderCircle size={15} className="spin"/>:mode==="register"?"Create account":mode==="twofactor"?"Verify code":"Sign in"}</button>
+    {mode==="login"&&<button type="button" className="secondary full" disabled={busy||!auth.email.trim()} onClick={startPasskeyLogin}>Sign in with a passkey</button>}
+    <div className="auth-switch">{mode==="twofactor"?"Using a different method?":mode==="register"?"Already have an account?":"New to Postline?"} <button type="button" onClick={()=>{setMode(mode==="register"||mode==="twofactor"?"login":"register");setLoginChallenge("");setTotpCode("");setError("");}}>{mode==="register"||mode==="twofactor"?"Back to sign in":"Create account"}</button></div>
     <div className="auth-foot"><Lock size={12}/> Passwords are securely hashed. Sessions use secure, HTTP-only cookies.</div>
   </form></div>;
 
@@ -191,7 +236,17 @@ export default function Home() {
           {["OWNER","ADMIN"].includes(user.role)&&<section className="panel"><div className="panel-title">Add a team member</div><div className="panel-sub">Create a login for someone in your workspace and generate a one-time password for them.</div><form className="stack-form" onSubmit={addTeamMember}><div className="inline-form"><input type="text" value={teamName} onChange={e=>setTeamName(e.target.value)} placeholder="Full name"/><input type="email" required value={teamEmail} onChange={e=>setTeamEmail(e.target.value)} placeholder="teammate@example.com"/></div><div className="inline-form"><select value={teamRole} onChange={e=>setTeamRole(e.target.value)}><option value="MEMBER">Member</option>{user.role==="OWNER"&&<option value="ADMIN">Admin</option>}</select><input type="text" required minLength={12} value={teamPassword} onChange={e=>setTeamPassword(e.target.value)} placeholder="Generate a temporary password"/></div><div className="inline-form"><button type="button" className="secondary" onClick={generateTeamPassword}>Generate random password</button><button className="primary" disabled={busy||!teamPassword}>Create team login</button></div></form>{issuedPassword&&<div className="notice password-notice"><b>Temporary login password — copy it now</b><div className="password-line"><code>{issuedPassword}</code><button className="icon-btn" type="button" onClick={()=>copy(issuedPassword,"team-pass")}>{copied==="team-pass"?<Check size={13}/>:<Copy size={13}/>}</button></div><small>The password is stored as a hash and won't be shown again after you leave this page.</small></div>}</section>}
           <section className="panel"><div className="panel-title">Workspace members</div>{team.map(m=><div className="domain-row" key={m.membership_id}><div><div className="domain-name">{m.name||m.email}</div><div className="domain-meta">{m.email}</div></div><div className="member-actions"><span className="pill">{m.role}</span>{m.role!=="OWNER"&&m.id!==user.id&&["OWNER","ADMIN"].includes(user.role)&&<button className="danger-btn" onClick={()=>removeTeamMember(m.membership_id)}><Trash2 size={13}/> Remove</button>}</div></div>)}</section>
         </div>}
-        {section==="Security"&&<section className="panel"><div className="panel-title">Security overview</div><div className="domain-row"><div><div className="domain-name">Account passwords</div><div className="domain-meta">PBKDF2-SHA256 password hashing with 210,000 iterations.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Session cookies</div><div className="domain-meta">Secure, HTTP-only, same-site cookies.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Domain verification</div><div className="domain-meta">DNS TXT challenge required before mailbox creation.</div></div><span className="pill">ENABLED</span></div></section>}
+        {section==="Security"&&<div className="stack">
+          <section className="panel"><div className="panel-head"><div><div className="panel-title">Two-factor authentication</div><div className="panel-sub">Use an authenticator app to protect password sign-ins.</div></div><span className={"pill "+(!totpEnabled?"pending":"")}>{totpEnabled?"ENABLED":"DISABLED"}</span></div>
+            {!totpEnabled&&!totpSecret&&<button className="primary" onClick={beginTotpSetup} disabled={busy}>Set up authenticator</button>}
+            {totpSecret&&<form className="stack-form" onSubmit={enableTotp}><div className="notice"><b>Authenticator setup key</b><div className="password-line"><code>{totpSecret}</code><button type="button" className="icon-btn" onClick={()=>copy(totpSecret,"totp-secret")}>{copied==="totp-secret"?<Check size={13}/>:<Copy size={13}/>}</button></div><small>In your authenticator app, add an account manually using this key. Choose time-based codes (TOTP).</small></div><label>Six-digit verification code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\\D/g,""))} placeholder="000000"/></label><button className="primary" disabled={busy}>Verify and enable 2FA</button></form>}
+            {totpEnabled&&<form className="inline-form" onSubmit={disableTotp}><input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\\D/g,""))} placeholder="Current authenticator code"/><button className="danger-btn" disabled={busy}>Disable 2FA</button></form>}
+          </section>
+          <section className="panel"><div className="panel-head"><div><div className="panel-title">Passkeys</div><div className="panel-sub">Sign in using a device PIN, fingerprint, face recognition or a security key.</div></div><button className="primary" onClick={addPasskey} disabled={busy}>Add passkey</button></div>
+            {securityPasskeys.length===0?<div className="empty">No passkeys registered yet.</div>:securityPasskeys.map((p:any)=><div className="domain-row" key={p.id}><div><div className="domain-name">Passkey</div><div className="domain-meta">Added {new Date(p.created_at).toLocaleDateString()} · {p.device_type||"Authenticator"}{p.backed_up?" · Synced":""}</div></div><button className="danger-btn" onClick={()=>removePasskey(p.id)} disabled={busy}><Trash2 size={13}/> Remove</button></div>)}
+          </section>
+          <section className="panel"><div className="panel-title">Other protections</div><div className="domain-row"><div><div className="domain-name">Password storage</div><div className="domain-meta">PBKDF2-SHA256 with a unique random salt.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Session cookies</div><div className="domain-meta">Secure, HTTP-only, same-site cookies.</div></div><span className="pill">ENABLED</span></div><div className="domain-row"><div><div className="domain-name">Passkey verification</div><div className="domain-meta">Origin, relying-party ID, challenge and authenticator signature are verified.</div></div><span className="pill">ENABLED</span></div></section>
+        </div>}
         {section==="Settings"&&<section className="panel"><div className="panel-title">Workspace settings</div><div className="panel-sub">Workspace: {user.name||user.email}</div><div className="empty">More settings will be added after mail delivery is connected.</div></section>}
         <div className="footer-line"><span>POSTLINE · PRIVATE EMAIL INFRASTRUCTURE</span><span>v0.2.0 · DATABASE CONNECTED</span></div>
       </div>
