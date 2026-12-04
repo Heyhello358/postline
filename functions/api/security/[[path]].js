@@ -74,6 +74,18 @@ async function verifyTotp(secret,code,lastCounter=-1) {
   }
   return null;
 }
+async function recoveryHash(code) {
+  const digest=await crypto.subtle.digest("SHA-256",enc.encode(String(code).replace(/-/g,"").toUpperCase()));
+  return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+}
+function makeRecoveryCodes() {
+  const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return Array.from({length:10},()=>{
+    const bytes=crypto.getRandomValues(new Uint8Array(12));
+    const raw=Array.from(bytes,b=>alphabet[b%alphabet.length]).join("");
+    return raw.match(/.{1,4}/g).join("-");
+  });
+}
 async function issueSession(env,userId) {
   const membership=await env.DB.prepare("SELECT role FROM memberships WHERE user_id=? LIMIT 1").bind(userId).first();
   if(!membership)return null;
@@ -103,8 +115,16 @@ export async function onRequest({request,env,params}) {
       await env.DB.prepare("UPDATE login_challenges SET attempts=attempts+1 WHERE id=?").bind(challenge.id).run();
       const secret=await decryptSecret(challenge.totp_secret_encrypted,env);
       const counter=await verifyTotp(secret,data.code,challenge.last_totp_counter);
-      if(counter===null)return json({error:"That authenticator code is incorrect or has already been used."},401);
-      await env.DB.prepare("UPDATE user_security SET last_totp_counter=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(counter,challenge.user_id).run();
+      if(counter!==null) {
+        const update=await env.DB.prepare("UPDATE user_security SET last_totp_counter=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND last_totp_counter<?").bind(counter,challenge.user_id,counter).run();
+        if(!update.meta.changes)return json({error:"That authenticator code has already been used."},401);
+      } else {
+        const recoveryCode=String(data.code||"").replace(/[^A-Za-z0-9]/g,"").toUpperCase();
+        const digest=await recoveryHash(recoveryCode);
+        const recovery=await env.DB.prepare("SELECT id FROM recovery_codes WHERE user_id=? AND code_hash=? AND used_at IS NULL").bind(challenge.user_id,digest).first();
+        if(!recovery)return json({error:"That authenticator or recovery code is incorrect."},401);
+        await env.DB.prepare("DELETE FROM recovery_codes WHERE id=? AND user_id=?").bind(recovery.id,challenge.user_id).run();
+      }
       await env.DB.prepare("DELETE FROM login_challenges WHERE id=?").bind(challenge.id).run();
       const session=await issueSession(env,challenge.user_id);
       if(!session)return json({error:"This account has no workspace."},403);
@@ -117,7 +137,8 @@ export async function onRequest({request,env,params}) {
       if(!user)return json({error:"Sign in to continue."},401);
       const sec=await env.DB.prepare("SELECT totp_enabled FROM user_security WHERE user_id=?").bind(user.id).first();
       const {results}=await env.DB.prepare("SELECT id,created_at,last_used_at,device_type,backed_up FROM webauthn_credentials WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all();
-      return json({totpEnabled:!!sec?.totp_enabled,passkeys:results});
+      const recovery=await env.DB.prepare("SELECT COUNT(*) AS count FROM recovery_codes WHERE user_id=? AND used_at IS NULL").bind(user.id).first();
+      return json({totpEnabled:!!sec?.totp_enabled,passkeys:results,recoveryCodesRemaining:recovery?.count||0});
     }
     if(path==="totp/setup"&&method==="POST") {
       if(!user)return json({error:"Sign in to continue."},401);
@@ -135,7 +156,10 @@ export async function onRequest({request,env,params}) {
       const counter=await verifyTotp(secret,data.code,-1);
       if(counter===null)return json({error:"The code is incorrect. Check your authenticator's time and try again."},400);
       await env.DB.prepare("UPDATE user_security SET totp_enabled=1,last_totp_counter=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(counter,user.id).run();
-      return json({ok:true,totpEnabled:true});
+      await env.DB.prepare("DELETE FROM recovery_codes WHERE user_id=?").bind(user.id).run();
+      const recoveryCodes=makeRecoveryCodes();
+      for(const code of recoveryCodes)await env.DB.prepare("INSERT INTO recovery_codes (id,user_id,code_hash) VALUES (?,?,?)").bind(uid(),user.id,await recoveryHash(code)).run();
+      return json({ok:true,totpEnabled:true,recoveryCodes});
     }
     if(path==="totp/disable"&&method==="POST") {
       if(!user)return json({error:"Sign in to continue."},401);
@@ -145,6 +169,7 @@ export async function onRequest({request,env,params}) {
       const counter=await verifyTotp(secret,data.code,sec.last_totp_counter);
       if(counter===null)return json({error:"The authenticator code is incorrect."},400);
       await env.DB.prepare("UPDATE user_security SET totp_enabled=0,totp_secret_encrypted=NULL,last_totp_counter=0,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+      await env.DB.prepare("DELETE FROM recovery_codes WHERE user_id=?").bind(user.id).run();
       return json({ok:true,totpEnabled:false});
     }
 
